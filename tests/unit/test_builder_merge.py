@@ -126,3 +126,71 @@ def test_merge_no_offset_when_dst_empty() -> None:
         if "PutLastInstructionOutputOnWorkspace" in i
     ]
     assert keys == [0]
+
+
+def test_merge_remaps_create_account_bucket_workspace_id() -> None:
+    """A merged ``CreateAccount`` instruction's deposit bucket id and offset survive remapping."""
+    from ootle._types.instructions import (  # noqa: PLC0415
+        CreateAccount,
+        WorkspaceOffsetId,
+    )
+
+    dst = (
+        TransactionBuilder(Network.LOCAL_NET)
+        .call_method("component_x", "x")
+        .put_last_instruction_output_on_workspace("dst_buck")
+    )
+    src = (
+        TransactionBuilder(Network.LOCAL_NET)
+        .call_method("component_b", "withdraw")
+        .put_last_instruction_output_on_workspace("deposit_buck")
+        .add_instruction(
+            CreateAccount(
+                owner_public_key=b"\x11" * 32,
+                bucket_workspace_id=WorkspaceOffsetId(id=0, offset=2),
+            )
+        )
+        .add_instruction(CreateAccount(owner_public_key=b"\x22" * 32, bucket_workspace_id=None))
+    )
+    dst.merge(src)
+    body = build_body(dst)
+    creates = [i["CreateAccount"] for i in body["instructions"] if "CreateAccount" in i]
+    assert creates[0]["bucket_workspace_id"] == {"id": 1, "offset": 2}
+    assert creates[1]["bucket_workspace_id"] is None
+
+
+def test_merge_remaps_pay_fee_from_bucket_workspace_id() -> None:
+    """``PayFeeFromBucket`` in both body and fee instructions is remapped when dst holds buckets."""
+    from ootle._types.instructions import (  # noqa: PLC0415
+        PayFeeFromBucket,
+        WorkspaceOffsetId,
+    )
+
+    dst = (
+        TransactionBuilder(Network.LOCAL_NET)
+        .call_method("component_x", "x")
+        .put_last_instruction_output_on_workspace("dst_buck")
+    )
+    src = TransactionBuilder(Network.LOCAL_NET)
+    src.add_instruction(PayFeeFromBucket(bucket=WorkspaceOffsetId(id=0, offset=1)))
+    src.with_fee_instructions_builder(
+        lambda f: (
+            f.call_method("component_fee", "withdraw")
+            .put_last_instruction_output_on_workspace("fee_buck")
+            .pay_fee_from_bucket("fee_buck")
+        )
+    )
+    dst.merge(src)
+    body = build_body(dst)
+    body_pay = next(i["PayFeeFromBucket"] for i in body["instructions"] if "PayFeeFromBucket" in i)
+    assert body_pay["bucket"] == {"id": 1, "offset": 1}
+    fee_put = next(
+        i["PutLastInstructionOutputOnWorkspace"]
+        for i in body["fee_instructions"]
+        if "PutLastInstructionOutputOnWorkspace" in i
+    )
+    fee_pay = next(
+        i["PayFeeFromBucket"] for i in body["fee_instructions"] if "PayFeeFromBucket" in i
+    )
+    assert fee_put["key"] == 1
+    assert fee_pay["bucket"] == {"id": 1, "offset": None}

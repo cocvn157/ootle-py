@@ -14,10 +14,12 @@ from ootle._types.instructions import (
     CallFunction,
     CallMethod,
     ComponentRefWorkspace,
+    CreateAccount,
     DropProofAuthorization,
     Instruction,
     InstructionArg,
     InstructionArgWorkspace,
+    PayFeeFromBucket,
     PublishTemplate,
     PutLastInstructionOutputOnWorkspace,
     StealthTransferInstruction,
@@ -28,10 +30,13 @@ if TYPE_CHECKING:
     from ootle._transaction_builder import TransactionBuilder
 
 
+def _remap_workspace_offset(ws: WorkspaceOffsetId, *, offset: int) -> WorkspaceOffsetId:
+    return WorkspaceOffsetId(id=ws.id + offset, offset=ws.offset)
+
+
 def _remap_arg(arg: InstructionArg, *, offset: int) -> InstructionArg:
     if isinstance(arg, InstructionArgWorkspace):
-        ws = arg.workspace
-        return InstructionArgWorkspace(WorkspaceOffsetId(id=ws.id + offset, offset=ws.offset))
+        return InstructionArgWorkspace(_remap_workspace_offset(arg.workspace, offset=offset))
     return arg
 
 
@@ -45,29 +50,40 @@ def _remap_instruction(instr: Instruction, *, offset: int, blob_offset: int) -> 
 
 def _remap_workspace_refs(instr: Instruction, *, offset: int) -> Instruction:
     """Offset every workspace id an instruction carries (assumes ``offset != 0``)."""
-    if isinstance(instr, PutLastInstructionOutputOnWorkspace):
-        return PutLastInstructionOutputOnWorkspace(key=instr.key + offset)
-    if isinstance(instr, CallMethod):
-        call = instr.call
-        if isinstance(call, ComponentRefWorkspace):
-            call = ComponentRefWorkspace(workspace_id=call.workspace_id + offset)
-        return CallMethod(
-            call=call,
-            method=instr.method,
-            args=tuple(_remap_arg(a, offset=offset) for a in instr.args),
-        )
-    if isinstance(instr, CallFunction):
-        return CallFunction(
-            template_address=instr.template_address,
-            function=instr.function,
-            args=tuple(_remap_arg(a, offset=offset) for a in instr.args),
-        )
-    if isinstance(instr, StealthTransferInstruction):
-        return _remap_stealth_transfer(instr, offset=offset)
-    if isinstance(instr, AuthorizeProof | DropProofAuthorization):
-        proof = WorkspaceOffsetId(id=instr.proof.id + offset, offset=instr.proof.offset)
-        return type(instr)(proof=proof)
-    return instr
+    match instr:
+        case PutLastInstructionOutputOnWorkspace(key=key):
+            remapped: Instruction = PutLastInstructionOutputOnWorkspace(key=key + offset)
+        case CallMethod(call=call, method=method, args=args):
+            new_call = (
+                ComponentRefWorkspace(workspace_id=call.workspace_id + offset)
+                if isinstance(call, ComponentRefWorkspace)
+                else call
+            )
+            remapped = CallMethod(
+                call=new_call,
+                method=method,
+                args=tuple(_remap_arg(a, offset=offset) for a in args),
+            )
+        case CallFunction(template_address=addr, function=fn, args=args):
+            remapped = CallFunction(
+                template_address=addr,
+                function=fn,
+                args=tuple(_remap_arg(a, offset=offset) for a in args),
+            )
+        case CreateAccount(owner_public_key=pk, bucket_workspace_id=bucket) if bucket is not None:
+            remapped = CreateAccount(
+                owner_public_key=pk,
+                bucket_workspace_id=_remap_workspace_offset(bucket, offset=offset),
+            )
+        case PayFeeFromBucket(bucket=bucket):
+            remapped = PayFeeFromBucket(bucket=_remap_workspace_offset(bucket, offset=offset))
+        case StealthTransferInstruction():
+            remapped = _remap_stealth_transfer(instr, offset=offset)
+        case AuthorizeProof(proof=proof) | DropProofAuthorization(proof=proof):
+            remapped = type(instr)(proof=_remap_workspace_offset(proof, offset=offset))
+        case _:
+            remapped = instr
+    return remapped
 
 
 def _remap_stealth_transfer(
@@ -131,14 +147,14 @@ def merge_fee_builder(dst: TransactionBuilder, inner: TransactionBuilder) -> Non
     references stay valid.
     """
     dst_ws, dst_body, dst_fee = dst._workspace_ids, dst._body, dst._fee  # pyright: ignore[reportPrivateUsage]  # internal access
-    inner_ws, inner_body = inner._workspace_ids, inner._body  # pyright: ignore[reportPrivateUsage]  # internal access
+    inner_ws, inner_body, inner_fee = inner._workspace_ids, inner._body, inner._fee  # pyright: ignore[reportPrivateUsage]  # internal access
     offset, blob_offset = len(dst_ws), len(dst_body.blobs)
     _merge_workspace_ids(dst_ws, inner_ws, offset=offset)
     dst_fee.instructions.extend(
         _remap_instruction(i, offset=offset, blob_offset=blob_offset)
-        for i in inner_body.instructions
+        for i in (*inner_body.instructions, *inner_fee.instructions)
     )
-    for req in inner_body.inputs:
+    for req in (*inner_body.inputs, *inner_fee.inputs):
         dst_fee.add_input(req)
     for blob in inner_body.blobs:
         dst_body.add_blob(blob)
