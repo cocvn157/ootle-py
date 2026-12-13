@@ -60,7 +60,8 @@ class PendingTransaction:
         Returns :meth:`TransactionOutcome.commit` /
         :meth:`~TransactionOutcome.only_fee_commit`. ``Commit`` is taken
         from the SSE event directly; any other finalisation tag is confirmed
-        with a single REST result query. While waiting, the REST result is
+        by polling the REST result for whatever time remains until the deadline.
+        While waiting, the REST result is
         checked every ``_ABORT_POLL_INTERVAL`` seconds, since an abort emits
         no SSE event. If the SSE wait yields nothing — deadline reached, or
         the watcher stopped before finalisation — fall back to polling REST
@@ -80,7 +81,7 @@ class PendingTransaction:
                 if tag == _COMMIT_TAG:
                     return TransactionOutcome.commit()
                 if tag is not None:
-                    return self._resolve_via_rest()
+                    return self._poll_until_finalized(max(deadline - time.monotonic(), 0.0))
                 # Watcher stopped, an event without a usable tag, or the deadline: poll below.
                 if future.done() or time.monotonic() >= deadline:
                     break
@@ -128,13 +129,6 @@ class PendingTransaction:
             # The watcher cancelled the registered future on shutdown; fall back to REST.
             logger.warning("transaction %s: SSE watcher stopped, polling result", self.tx_id)
             return None
-
-    def _resolve_via_rest(self) -> TransactionOutcome:
-        is_finalized, outcome = self._transport.get_transaction_result(self.tx_id)
-        if not is_finalized or outcome is None:
-            msg = f"transaction {self.tx_id} did not finalise within {self._timeout}s"
-            raise TransactionTimeoutError(msg, tx_id=self.tx_id)
-        return self._classify(outcome)
 
     def _poll_until_finalized(self, timeout: float) -> TransactionOutcome:
         deadline = time.monotonic() + timeout

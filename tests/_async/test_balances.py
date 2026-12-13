@@ -94,3 +94,35 @@ async def test_get_account_balances_missing_account_returns_empty(httpx_mock: HT
     async with AsyncOotleClient.connect("http://idx") as client:
         balances = await client.get_account_balances(ACCOUNT)
     assert balances == {}
+
+
+async def test_get_account_balances_sums_multiple_vaults_for_same_resource(
+    httpx_mock: HTTPXMock,
+) -> None:
+    vault_tari_2 = "vault_" + ("cc" * 32)
+    mock_network(httpx_mock)
+    httpx_mock.add_response(
+        url=f"http://idx/substates/{ACCOUNT}",
+        json=envelope(
+            component_value({"vault_a": VAULT_TARI, "vault_b": vault_tari_2, "usdt": VAULT_USDT})
+        ),
+    )
+    httpx_mock.add_response(
+        url="http://idx/substates/fetch",
+        method="POST",
+        json={
+            "substates": {
+                VAULT_TARI: batch_entry(fungible_vault_value(RESOURCE_TARI, 100)),
+                vault_tari_2: batch_entry(fungible_vault_value(RESOURCE_TARI, 45)),
+                VAULT_USDT: batch_entry(fungible_vault_value(RESOURCE_USDT, 25)),
+            }
+        },
+    )
+
+    async with AsyncOotleClient.connect("http://idx") as client:
+        balances = await client.get_account_balances(ACCOUNT)
+    assert balances == {
+        ResourceAddress(RESOURCE_TARI): Amount(145),
+        ResourceAddress(RESOURCE_USDT): Amount(25),
+    }
+    assert isinstance(balances[ResourceAddress(RESOURCE_TARI)], Amount)

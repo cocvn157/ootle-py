@@ -65,7 +65,8 @@ def get_account_balances(
     for substate in vaults.values():
         value = substate.value
         if isinstance(value, VaultSubstateValue):
-            balances[value.resource_address] = value.balance
+            prev = balances.get(value.resource_address, Amount(0))
+            balances[value.resource_address] = Amount(prev + value.balance)
     return balances
 
 
