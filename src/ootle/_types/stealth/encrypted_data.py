@@ -17,7 +17,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Final, Self
 
-from ootle._types.stealth._json import bytes_to_hex, hex_field, optional_hex_field, require_int
+from ootle._types.stealth._json import (
+    bytes_to_hex,
+    hex_field,
+    hex_to_bytes,
+    optional_hex_field,
+    require_amount,
+)
 
 # Mirrors ``EncryptedData`` constants in
 # crates/template_lib_types/src/encrypted_data.rs:
@@ -30,6 +36,7 @@ SIZE_MASK: Final[int] = 32
 MAX_MEMO_SIZE: Final[int] = 255
 ENCRYPTED_DATA_SIZE_WITHOUT_MEMO: Final[int] = SIZE_NONCE + SIZE_VALUE + SIZE_MASK + SIZE_TAG
 MAX_ENCRYPTED_DATA_SIZE: Final[int] = ENCRYPTED_DATA_SIZE_WITHOUT_MEMO + MAX_MEMO_SIZE
+_U64_MAX: Final[int] = (1 << 64) - 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +75,7 @@ class EncryptedData:
         if not isinstance(data, str):
             msg = f"EncryptedData payload must be a hex string, got {type(data).__name__}"
             raise TypeError(msg)
-        return cls(raw=bytes.fromhex(data))
+        return cls(raw=hex_to_bytes(data))
 
     def to_json(self) -> str:
         """Encode the blob as lower-case hex (Rust ``serde`` shape)."""
@@ -92,8 +99,17 @@ class DecryptedData:
         if len(self.mask) != SIZE_MASK:
             msg = f"DecryptedData.mask must be exactly {SIZE_MASK} bytes, got {len(self.mask)}"
             raise ValueError(msg)
+        if isinstance(self.value, bool):
+            msg = "DecryptedData.value must be an integer, got bool"
+            raise TypeError(msg)
         if self.value < 0:
             msg = f"DecryptedData.value must be non-negative, got {self.value}"
+            raise ValueError(msg)
+        if self.value > _U64_MAX:
+            msg = f"DecryptedData.value must fit in u64, got {self.value}"
+            raise ValueError(msg)
+        if self.memo is not None and len(self.memo) > MAX_MEMO_SIZE:
+            msg = f"DecryptedData.memo exceeds {MAX_MEMO_SIZE} bytes, got {len(self.memo)}"
             raise ValueError(msg)
 
     @classmethod
@@ -101,7 +117,7 @@ class DecryptedData:
         """Parse the ``decrypt_input_data`` response shape."""
         return cls(
             mask=hex_field(data, "mask", length=SIZE_MASK),
-            value=require_int(data, "value"),
+            value=require_amount(data, "value"),
             memo=optional_hex_field(data, "memo"),
         )
 

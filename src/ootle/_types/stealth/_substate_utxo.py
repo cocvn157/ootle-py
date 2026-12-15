@@ -21,10 +21,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Final, Self
 
-from ootle._types.stealth._json import hex_field, optional_dict, require_int
+from ootle._types.stealth._json import bytes_to_hex, hex_field, optional_dict, require_amount
 from ootle._types.stealth.encrypted_data import EncryptedData
 
 _RISTRETTO_PUBLIC_KEY_LEN: Final[int] = 32
+_U64_MAX: Final[int] = (1 << 64) - 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,12 +41,29 @@ class ElgamalVerifiableBalance:
     encrypted: bytes
     public_nonce: bytes
 
+    def __post_init__(self) -> None:
+        if len(self.encrypted) != _RISTRETTO_PUBLIC_KEY_LEN:
+            msg = f"encrypted must be {_RISTRETTO_PUBLIC_KEY_LEN} bytes, got {len(self.encrypted)}"
+            raise ValueError(msg)
+        if len(self.public_nonce) != _RISTRETTO_PUBLIC_KEY_LEN:
+            msg = (
+                f"public_nonce must be {_RISTRETTO_PUBLIC_KEY_LEN} bytes, "
+                f"got {len(self.public_nonce)}"
+            )
+            raise ValueError(msg)
+
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Self:
         return cls(
             encrypted=hex_field(data, "encrypted", length=_RISTRETTO_PUBLIC_KEY_LEN),
             public_nonce=hex_field(data, "public_nonce", length=_RISTRETTO_PUBLIC_KEY_LEN),
         )
+
+    def to_json(self) -> dict[str, str]:
+        return {
+            "encrypted": bytes_to_hex(self.encrypted),
+            "public_nonce": bytes_to_hex(self.public_nonce),
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +79,20 @@ class StealthOutputBody:
     minimum_value_promise: int
     viewable_balance: ElgamalVerifiableBalance | None = None
 
+    def __post_init__(self) -> None:
+        if len(self.public_nonce) != _RISTRETTO_PUBLIC_KEY_LEN:
+            msg = (
+                f"public_nonce must be {_RISTRETTO_PUBLIC_KEY_LEN} bytes, "
+                f"got {len(self.public_nonce)}"
+            )
+            raise ValueError(msg)
+        if isinstance(self.minimum_value_promise, bool):
+            msg = "minimum_value_promise must be an integer, got bool"
+            raise TypeError(msg)
+        if self.minimum_value_promise < 0 or self.minimum_value_promise > _U64_MAX:
+            msg = f"minimum_value_promise must fit in u64, got {self.minimum_value_promise}"
+            raise ValueError(msg)
+
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Self:
         encrypted = data.get("encrypted_data")
@@ -71,6 +103,16 @@ class StealthOutputBody:
         return cls(
             public_nonce=hex_field(data, "public_nonce", length=_RISTRETTO_PUBLIC_KEY_LEN),
             encrypted_data=EncryptedData.from_json(encrypted),
-            minimum_value_promise=require_int(data, "minimum_value_promise"),
+            minimum_value_promise=require_amount(data, "minimum_value_promise"),
             viewable_balance=None if vb is None else ElgamalVerifiableBalance.from_json(vb),
         )
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "public_nonce": bytes_to_hex(self.public_nonce),
+            "encrypted_data": self.encrypted_data.to_json(),
+            "minimum_value_promise": self.minimum_value_promise,
+            "viewable_balance": (
+                None if self.viewable_balance is None else self.viewable_balance.to_json()
+            ),
+        }

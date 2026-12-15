@@ -17,16 +17,23 @@ all depend on it.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, cast
+
+_DECIMAL_INT_RE = re.compile(r"^-?[0-9]+$")
 
 
 def hex_to_bytes(s: str) -> bytes:
-    """Decode a lower-case hex string to ``bytes``.
+    """Decode a hex string to ``bytes`` without prefix or whitespace.
 
-    Mirrors ``serde_helpers::fixed_hex``: no ``0x`` prefix, even length.
+    Mirrors ``serde_helpers::fixed_hex``: no ``0x``/``0X`` prefix, no
+    embedded whitespace, even length.
     """
-    if s.startswith("0x"):
+    if s.startswith(("0x", "0X")):
         msg = "hex string must not include a '0x' prefix"
+        raise ValueError(msg)
+    if any(ch.isspace() for ch in s):
+        msg = "hex string must not contain whitespace"
         raise ValueError(msg)
     return bytes.fromhex(s)
 
@@ -81,11 +88,10 @@ def require_amount(payload: dict[str, Any], key: str) -> int:
     if isinstance(value, int):
         return value
     if isinstance(value, str):
-        try:
-            return int(value)
-        except ValueError as exc:
+        if not _DECIMAL_INT_RE.fullmatch(value):
             msg = f"field {key!r} must be an integer amount, got {value!r}"
-            raise TypeError(msg) from exc
+            raise TypeError(msg)
+        return int(value)
     msg = f"field {key!r} must be an int or stringified int, got {type(value).__name__}"
     raise TypeError(msg)
 

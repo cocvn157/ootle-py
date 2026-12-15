@@ -15,6 +15,7 @@ from typing import Any, Final, Self
 from ootle._types.stealth._json import bytes_to_hex, hex_field, require_amount
 
 _RISTRETTO_PUBLIC_KEY_LEN: Final[int] = 32
+_U128_MAX: Final[int] = (1 << 128) - 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,8 +26,14 @@ class RevealedOutput:
     receiver: bytes
 
     def __post_init__(self) -> None:
+        if isinstance(self.amount, bool):
+            msg = "RevealedOutput.amount must be an integer, got bool"
+            raise TypeError(msg)
         if self.amount <= 0:
             msg = f"RevealedOutput.amount must be positive, got {self.amount}"
+            raise ValueError(msg)
+        if self.amount > _U128_MAX:
+            msg = f"RevealedOutput.amount must fit in u128, got {self.amount}"
             raise ValueError(msg)
         if len(self.receiver) != _RISTRETTO_PUBLIC_KEY_LEN:
             msg = (

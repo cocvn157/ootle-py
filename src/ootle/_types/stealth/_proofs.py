@@ -68,6 +68,22 @@ class ViewableBalanceProof:
     s_m: bytes
     s_r: bytes
 
+    def __post_init__(self) -> None:
+        fields = (
+            ("elgamal_encrypted", self.elgamal_encrypted, _RISTRETTO_PUBLIC_KEY_LEN),
+            ("elgamal_public_nonce", self.elgamal_public_nonce, _RISTRETTO_PUBLIC_KEY_LEN),
+            ("c_prime", self.c_prime, _PEDERSEN_COMMITMENT_LEN),
+            ("e_prime", self.e_prime, _RISTRETTO_PUBLIC_KEY_LEN),
+            ("r_prime", self.r_prime, _RISTRETTO_PUBLIC_KEY_LEN),
+            ("s_v", self.s_v, _SCALAR_LEN),
+            ("s_m", self.s_m, _SCALAR_LEN),
+            ("s_r", self.s_r, _SCALAR_LEN),
+        )
+        for name, raw, expected_len in fields:
+            if len(raw) != expected_len:
+                msg = f"{name} must be {expected_len} bytes, got {len(raw)}"
+                raise ValueError(msg)
+
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Self:
         return cls(
