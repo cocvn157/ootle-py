@@ -39,14 +39,16 @@ import datetime as _dt
 import hashlib
 import io
 import os
+import re
 import sys
 import tarfile
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from _wasm_vendor import local_label, local_source, read_local_blob
 
 _CRYPTO_DIR = Path(__file__).resolve().parent.parent / "src" / "ootle" / "_crypto"
+_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$")
 # blob → (npm package name, blob file name, vendored directory)
 BLOBS = {
     "core": ("ootle-wasm", "ootle_wasm_bg.wasm", _CRYPTO_DIR / "wasm"),
@@ -54,12 +56,21 @@ BLOBS = {
 }
 
 
+def _validate_registry_version(version: str) -> str:
+    cleaned = version.strip()
+    if not _VERSION_RE.fullmatch(cleaned):
+        raise SystemExit(f"invalid npm package version: {version!r}")
+    return cleaned
+
+
 def _registry_tarball_url(name: str, version: str) -> str:
-    return f"https://registry.npmjs.org/@tari-project/{name}/-/{name}-{version}.tgz"
+    ver = _validate_registry_version(version)
+    return f"https://registry.npmjs.org/@tari-project/{name}/-/{name}-{ver}.tgz"
 
 
 def _source_page_url(name: str, version: str) -> str:
-    return f"https://www.npmjs.com/package/@tari-project/{name}/v/{version}"
+    ver = _validate_registry_version(version)
+    return f"https://www.npmjs.com/package/@tari-project/{name}/v/{ver}"
 
 
 def _download(url: str) -> bytes:
@@ -71,12 +82,17 @@ def _download(url: str) -> bytes:
 def _extract_blob(tgz_bytes: bytes, filename: str) -> bytes:
     with tarfile.open(fileobj=io.BytesIO(tgz_bytes), mode="r:gz") as tar:
         for member in tar.getmembers():
-            if member.name.endswith(f"/{filename}"):
-                fh = tar.extractfile(member)
-                if fh is None:
-                    msg = f"tar entry {member.name!r} is not a regular file"
-                    raise RuntimeError(msg)
-                return fh.read()
+            parts = PurePosixPath(member.name).parts
+            if ".." in parts or not parts or parts[-1] != filename:
+                continue
+            if not member.isreg():
+                msg = f"tar entry {member.name!r} is not a regular file"
+                raise RuntimeError(msg)
+            fh = tar.extractfile(member)
+            if fh is None:
+                msg = f"tar entry {member.name!r} could not be read"
+                raise RuntimeError(msg)
+            return fh.read()
     msg = f"{filename!r} not found in tarball"
     raise RuntimeError(msg)
 

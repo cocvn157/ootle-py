@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import json
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
+
+from ootle.errors import CryptoBridgeError
 
 from ._bridge import _abi, load_bor_bridge
 from ._wasm_results import take_str_result
@@ -29,15 +31,23 @@ def decode(kind: EncodedKind, encoded: str) -> Any:
     """Decode base64 CBOR *encoded* as a *kind* and return its parsed JSON.
 
     Raises:
-        CryptoBridgeError: *encoded* is not base64, or its bytes are not a
-            complete encoding of a *kind*.
+        CryptoBridgeError: *encoded* is not a string, not base64, or its bytes
+            are not a complete encoding of a *kind*.
     """
+    raw_encoded = cast("object", encoded)
+    if not isinstance(raw_encoded, str):
+        msg = f"expected base64 string, got {type(raw_encoded).__name__}"
+        raise CryptoBridgeError(msg, context=str(kind))
     bridge = load_bor_bridge()
     with bridge.lock:
         ptr, length = _abi.alloc_str(bridge, encoded)
         ret = bridge.exports[str(kind)](bridge.store, ptr, length)
         text = take_str_result(bridge, ret, context=str(kind))
-    return json.loads(text)
+    try:
+        return json.loads(text)
+    except ValueError as exc:
+        msg = f"decoder returned malformed JSON: {exc}"
+        raise CryptoBridgeError(msg, context=str(kind)) from exc
 
 
 __all__ = ["EncodedKind", "decode"]

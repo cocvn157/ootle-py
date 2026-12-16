@@ -53,27 +53,45 @@ class _Version:
     source: str
 
 
-_VERSION_LINE_COUNT = 4
+_VERSION_KEYS = frozenset({"upstream", "sha256", "fetched", "source"})
+_SHA256_HEX_LEN = 64
+_HEX_DIGITS = frozenset("0123456789abcdef")
 
 
 def _parse_version(text: str) -> _Version:
-    """Parse the four ``key:value`` lines of the ``VERSION`` file by index."""
-    lines = text.splitlines()
-    if len(lines) < _VERSION_LINE_COUNT:
-        msg = f"VERSION must have {_VERSION_LINE_COUNT} lines, got {len(lines)}"
+    """Parse the four ``key: value`` entries of the ``VERSION`` manifest."""
+    fields: dict[str, str] = {}
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if ":" not in line:
+            raise CryptoBridgeError(
+                f"VERSION line missing ':': {raw_line!r}", context="VERSION parse"
+            )
+        raw_key, raw_val = line.split(":", 1)
+        key, val = raw_key.strip(), raw_val.strip()
+        if key not in _VERSION_KEYS:
+            raise CryptoBridgeError(f"VERSION unknown key: {key!r}", context="VERSION parse")
+        if key in fields:
+            raise CryptoBridgeError(f"VERSION duplicate key: {key!r}", context="VERSION parse")
+        if not val:
+            raise CryptoBridgeError(f"VERSION empty value for {key!r}", context="VERSION parse")
+        fields[key] = val
+    missing = sorted(_VERSION_KEYS - fields.keys())
+    if missing:
+        msg = f"VERSION missing required keys: {', '.join(missing)}"
         raise CryptoBridgeError(msg, context="VERSION parse")
-    try:
-        return _Version(
-            upstream=lines[0].split(":", 1)[1].strip(),
-            sha256=lines[1].split(":", 1)[1].strip(),
-            fetched=lines[2].split(":", 1)[1].strip(),
-            source=lines[3].split(":", 1)[1].strip(),
-        )
-    except IndexError as exc:
-        raise CryptoBridgeError(
-            f"VERSION line malformed: {exc}",
-            context="VERSION parse",
-        ) from exc
+    sha256 = fields["sha256"].lower()
+    if len(sha256) != _SHA256_HEX_LEN or any(ch not in _HEX_DIGITS for ch in sha256):
+        msg = f"VERSION sha256 must be {_SHA256_HEX_LEN} hex characters, got {fields['sha256']!r}"
+        raise CryptoBridgeError(msg, context="VERSION parse")
+    return _Version(
+        upstream=fields["upstream"],
+        sha256=sha256,
+        fetched=fields["fetched"],
+        source=fields["source"],
+    )
 
 
 def _read_version(spec: BlobSpec = CORE_BLOB) -> _Version:

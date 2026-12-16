@@ -33,18 +33,18 @@ def parse_finalized_event(data: str) -> tuple[TransactionId, str | None] | None:
         return None
     payload = cast("dict[str, Any]", raw)
     tx_id = payload.get("transaction_id")
-    if not isinstance(tx_id, str):
+    if not isinstance(tx_id, str) or not tx_id.strip():
         return None
     return cast("TransactionId", tx_id), _outcome_tag(payload.get("outcome"))
 
 
 def _outcome_tag(outcome: object) -> str | None:
     if isinstance(outcome, str):
-        return outcome
+        return outcome if outcome.strip() else None
     # Older indexers emit `{"Commit": null}` (externally-tagged) instead of
     # the bare variant name; both reduce to the single key.
     if isinstance(outcome, dict):
-        keys = list(cast("dict[str, Any]", outcome))
-        if len(keys) == 1:
+        keys: list[object] = list(cast("dict[object, Any]", outcome))
+        if len(keys) == 1 and isinstance(keys[0], str) and keys[0].strip():
             return keys[0]
     return None

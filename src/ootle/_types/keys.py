@@ -8,13 +8,25 @@ delegate to the WASM crypto bridge.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Self, override
+from typing import TYPE_CHECKING, Self, cast, override
 
 from ootle._types.address import Address
+from ootle._types.network import Network
+from ootle.errors import InvalidArgumentError
 
 if TYPE_CHECKING:
     from ootle._crypto import CryptoProvider
-    from ootle._types.network import Network
+
+_KEY_LEN = 32
+
+
+def _validate_key_bytes(value: object, field_name: str) -> None:
+    if not isinstance(value, bytes):
+        msg = f"{field_name} must be bytes, got {type(value).__name__}"
+        raise InvalidArgumentError(msg)
+    if len(value) != _KEY_LEN:
+        msg = f"{field_name} must be {_KEY_LEN} bytes, got {len(value)}"
+        raise InvalidArgumentError(msg)
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +35,10 @@ class OotlePublicKey:
 
     owner_pk: bytes
     view_pk: bytes
+
+    def __post_init__(self) -> None:
+        _validate_key_bytes(self.owner_pk, "owner_pk")
+        _validate_key_bytes(self.view_pk, "view_pk")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -39,6 +55,14 @@ class OotleSecretKey:
     network: Network
     owner_secret: bytes
     view_secret: bytes
+
+    def __post_init__(self) -> None:
+        raw_network = cast("object", self.network)
+        if not isinstance(raw_network, Network):
+            msg = f"network must be a Network enum member, got {type(raw_network).__name__}"
+            raise InvalidArgumentError(msg)
+        _validate_key_bytes(self.owner_secret, "owner_secret")
+        _validate_key_bytes(self.view_secret, "view_secret")
 
     @classmethod
     def random(cls, network: Network, *, crypto: CryptoProvider | None = None) -> Self:

@@ -16,13 +16,18 @@ if TYPE_CHECKING:
     from . import Bridge
 
 
+_U32_MASK = 0xFFFF_FFFF
+
+
 def read_bytes(bridge: Bridge, ptr: int, length: int) -> bytes:
     """Read ``length`` bytes starting at ``ptr`` from WASM linear memory."""
-    return bytes(bridge.memory.read(bridge.store, ptr, ptr + length))
+    offset = ptr & _U32_MASK
+    size = length & _U32_MASK
+    return bytes(bridge.memory.read(bridge.store, offset, offset + size))
 
 
 def write_bytes(bridge: Bridge, data: bytes | bytearray, ptr: int) -> None:
-    bridge.memory.write(bridge.store, bytes(data), ptr)
+    bridge.memory.write(bridge.store, bytes(data), ptr & _U32_MASK)
 
 
 def read_str(bridge: Bridge, ptr: int, length: int) -> str:
@@ -31,9 +36,14 @@ def read_str(bridge: Bridge, ptr: int, length: int) -> str:
 
 def alloc_bytes(bridge: Bridge, data: bytes) -> tuple[int, int]:
     """``passArray8ToWasm0`` — copy ``data`` into a fresh WASM allocation."""
-    length = len(data)
-    ptr = _as_int(bridge.exports["__wbindgen_malloc"](bridge.store, length, 1))
-    write_bytes(bridge, data, ptr)
+    raw = bytes(data)
+    length = len(raw)
+    ptr = _as_u32(bridge.exports["__wbindgen_malloc"](bridge.store, length, 1))
+    try:
+        write_bytes(bridge, raw, ptr)
+    except BaseException:
+        free(bridge, ptr, length)
+        raise
     return ptr, length
 
 
@@ -51,9 +61,11 @@ def alloc_str(bridge: Bridge, text: str) -> tuple[int, int]:
 
 
 def free(bridge: Bridge, ptr: int, length: int, align: int = 1) -> None:
-    if ptr == 0 and length == 0:
+    offset = ptr & _U32_MASK
+    size = length & _U32_MASK
+    if offset == 0 and size == 0:
         return
-    bridge.exports["__wbindgen_free"](bridge.store, ptr, length, align)
+    bridge.exports["__wbindgen_free"](bridge.store, offset, size, align)
 
 
 def take_owned_bytes(bridge: Bridge, ptr: int, length: int) -> bytes:
@@ -61,40 +73,53 @@ def take_owned_bytes(bridge: Bridge, ptr: int, length: int) -> bytes:
 
     Mirrors the JS ``v1 = getArrayU8FromWasm0(...).slice(); free(...)`` pattern.
     """
-    out = read_bytes(bridge, ptr, length)
-    free(bridge, ptr, length)
-    return out
+    try:
+        return read_bytes(bridge, ptr, length)
+    finally:
+        free(bridge, ptr, length)
 
 
 def take_owned_str(bridge: Bridge, ptr: int, length: int) -> str:
-    out = read_str(bridge, ptr, length)
-    free(bridge, ptr, length)
-    return out
+    try:
+        return read_str(bridge, ptr, length)
+    finally:
+        free(bridge, ptr, length)
 
 
 def add_externref(bridge: Bridge, obj: Any) -> int:
     """Allocate a slot in ``__wbindgen_externrefs`` and store ``obj`` there."""
     table = _as_table(bridge.exports["__wbindgen_externrefs"])
-    idx = _as_int(bridge.exports["__externref_table_alloc"](bridge.store))
-    table.set(bridge.store, idx, obj)
+    idx = _as_u32(bridge.exports["__externref_table_alloc"](bridge.store))
+    try:
+        table.set(bridge.store, idx, obj)
+    except BaseException:
+        bridge.exports["__externref_table_dealloc"](bridge.store, idx)
+        raise
     return idx
 
 
 def take_externref(bridge: Bridge, idx: int) -> Any:
     """Read and deallocate the externref at ``idx``."""
+    slot = idx & _U32_MASK
     table = _as_table(bridge.exports["__wbindgen_externrefs"])
-    value = table.get(bridge.store, idx)
-    bridge.exports["__externref_table_dealloc"](bridge.store, idx)
+    try:
+        value = table.get(bridge.store, slot)
+    finally:
+        bridge.exports["__externref_table_dealloc"](bridge.store, slot)
     if isinstance(value, wasmtime.Val):
         return value.value
     return value
 
 
 def _as_int(value: Any) -> int:
-    if not isinstance(value, int):
+    if isinstance(value, bool) or not isinstance(value, int):
         msg = f"expected i32, got {type(value).__name__}"
         raise TypeError(msg)
     return value
+
+
+def _as_u32(value: Any) -> int:
+    return _as_int(value) & _U32_MASK
 
 
 def _as_table(value: Any) -> wasmtime.Table:
