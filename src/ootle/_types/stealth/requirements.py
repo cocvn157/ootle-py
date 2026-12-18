@@ -141,15 +141,17 @@ class SignatureRequirements:
         return self.required_signers[0]
 
     def other_signers(self) -> Iterator[StealthSignerRequirement]:
-        """Yield required signers that are *not* the implicit seal signer.
+        """Yield required signers that are *not* the seal signer.
 
-        Skips the first required signer iff
-        ``!must_sign_with_account_key`` and there is no explicit
-        ``seal_signer`` override — that signer is implicitly the seal.
+        Skips the active seal signer — whether implicit (the first required
+        signer when ``!must_sign_with_account_key`` and no override is set)
+        or an explicit ``seal_signer`` override that also appears in
+        ``required_signers`` — because the seal signature already serves as
+        that input's spend authorization.
         """
-        skip = int(not self._must_sign_with_account_key and self.seal_signer_override is None)
-        for i, s in enumerate(self.required_signers):
-            if i < skip:
+        seal = self.seal_signer()
+        for s in self.required_signers:
+            if s == seal:
                 continue
             yield s
 

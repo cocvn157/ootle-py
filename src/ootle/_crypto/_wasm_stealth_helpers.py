@@ -27,12 +27,32 @@ def parse_output_body(output_body_json: str) -> tuple[bytes, bytes]:
 
     Returns:
         The 32-byte sender public nonce and the raw encrypted-data bytes.
+
+    Raises:
+        InvalidArgumentError: If the JSON is malformed, not an object, carries
+            a non-object ``"output"`` envelope field, or fails
+            :meth:`UnspentOutput.from_json` validation.
     """
-    decoded: Any = json.loads(output_body_json)
+    try:
+        decoded: Any = json.loads(output_body_json)
+    except json.JSONDecodeError as exc:
+        msg = f"output body is not valid JSON: {exc}"
+        raise InvalidArgumentError(msg) from exc
     if not isinstance(decoded, dict):
         msg = "output body JSON must be an object"
         raise InvalidArgumentError(msg)
     body = cast("dict[str, Any]", decoded)
-    inner = body["output"] if isinstance(body.get("output"), dict) else body
-    output = UnspentOutput.from_json(cast("dict[str, Any]", inner))
+    if "output" in body:
+        raw_inner = body["output"]
+        if not isinstance(raw_inner, dict):
+            msg = "output body envelope field 'output' must be an object"
+            raise InvalidArgumentError(msg)
+        inner = cast("dict[str, Any]", raw_inner)
+    else:
+        inner = body
+    try:
+        output = UnspentOutput.from_json(inner)
+    except (KeyError, TypeError, ValueError) as exc:
+        msg = f"malformed stealth output body: {exc}"
+        raise InvalidArgumentError(msg) from exc
     return output.sender_public_nonce, output.encrypted_data.raw

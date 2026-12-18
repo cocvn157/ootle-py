@@ -52,9 +52,17 @@ class ProofAuthorizationMixin:
 
         The proof is resolved once, before *f* runs, so the window closes over
         the same workspace item it opened even if *f* allocates new labels.
+        If *f* raises, instructions appended inside the window (including the
+        opening ``AuthorizeProof``) are rolled back so the builder is never
+        left with an unclosed proof authorization window.
         """
         proof = self._resolve_workspace_offset(label)
+        mark = len(self._body.instructions)
         self._body.instructions.append(AuthorizeProof(proof=proof))
-        f(self)
+        try:
+            f(self)
+        except BaseException:
+            del self._body.instructions[mark:]
+            raise
         self._body.instructions.append(DropProofAuthorization(proof=proof))
         return self

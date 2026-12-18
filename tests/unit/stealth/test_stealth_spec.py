@@ -92,3 +92,18 @@ def test_invariant3_can_sign_with_ephemeral_key() -> None:
     assert spec.can_sign_with_ephemeral_key() is True
     assert spec.seal_signer() is None
     assert next(iter(spec.other_signers()), None) is None
+
+
+def test_explicit_seal_signer_override_is_excluded_from_other_signers() -> None:
+    """A sealing stealth input must never also be yielded as an authorizer."""
+    signer1 = _signer_from_seed(1)
+    signer2 = _signer_from_seed(2)
+    signer3 = _signer_from_seed(3)
+
+    spec = SignatureRequirements.new_opt_with_seal_signer([signer1, signer2, signer3], signer2)
+    assert spec.seal_signer() == signer2
+    assert list(spec.other_signers()) == [signer1, signer3]
+
+    spec_single = SignatureRequirements.new_opt_with_seal_signer([signer1], signer1)
+    assert spec_single.seal_signer() == signer1
+    assert list(spec_single.other_signers()) == []

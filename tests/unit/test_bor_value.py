@@ -65,3 +65,30 @@ def test_bytes_payload_accepts_full_byte_range() -> None:
 
 def test_bytes_payload_rejects_invalid_hex() -> None:
     assert list(iter_tagged_bytes(_tag(132, "zz"), BinaryTag.VAULT_ID)) == []
+
+
+def test_bytes_payload_rejects_whitespace_in_hex() -> None:
+    assert list(iter_tagged_bytes(_tag(132, "01 02\n03"), BinaryTag.VAULT_ID)) == []
+
+
+def test_iter_tagged_bytes_rejects_bool_and_float_tags() -> None:
+    bool_tag = {"@cbor": "tag", "tag": True, "value": {"@cbor": "bytes", "hex": "aa"}}
+    float_tag = {"@cbor": "tag", "tag": 132.0, "value": {"@cbor": "bytes", "hex": "bb"}}
+    assert list(iter_tagged_bytes(bool_tag, 1)) == []
+    assert list(iter_tagged_bytes(float_tag, BinaryTag.VAULT_ID)) == []
+
+
+def test_iter_tagged_bytes_walks_plain_map_with_non_sentinel_cbor_key() -> None:
+    value = {
+        "@cbor": "user_custom_value",
+        "vault": _tag(132, "0a" * 32),
+    }
+    assert list(iter_object_keys_hex(value, BinaryTag.VAULT_ID)) == ["0a" * 32]
+
+
+def test_iter_tagged_bytes_handles_deeply_nested_trees_without_recursion_error() -> None:
+    leaf: Any = _tag(132, "0f" * 32)
+    nested: Any = leaf
+    for _ in range(2_000):
+        nested = [nested]
+    assert list(iter_object_keys_hex(nested, BinaryTag.VAULT_ID)) == ["0f" * 32]
