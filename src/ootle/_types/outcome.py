@@ -17,6 +17,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Self
 
+from ootle.errors import InvalidArgumentError
+
 if TYPE_CHECKING:
     from ootle._types.reject_reason import RejectReason
 
@@ -30,6 +32,19 @@ class TransactionOutcome:
     kind: OutcomeKind
     reason: str | None = None
     reject_reason: RejectReason | None = None
+
+    def __post_init__(self) -> None:
+        if self.kind == "commit":
+            if self.reason is not None or self.reject_reason is not None:
+                msg = "commit outcome must not carry a reason or reject_reason"
+                raise InvalidArgumentError(msg)
+        elif self.kind in ("only_fee_commit", "reject"):
+            if self.reason is None:
+                msg = f"{self.kind} outcome requires a reason"
+                raise InvalidArgumentError(msg)
+        else:
+            msg = f"unknown TransactionOutcome kind: {self.kind!r}"
+            raise InvalidArgumentError(msg)
 
     @classmethod
     def commit(cls) -> Self:

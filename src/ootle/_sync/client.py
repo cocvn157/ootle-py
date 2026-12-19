@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Self
+
+from ootle.errors import InvalidArgumentError
 
 from ._balances import get_account_balance, get_account_balances
 from ._client_builders import make_account, make_component, make_faucet
@@ -53,10 +56,19 @@ class OotleClient(ClientWritesMixin, ClientStealthReadsMixin):
         transaction_timeout: float = 60.0,
         crypto: CryptoProvider | None = None,
     ) -> None:
+        if (
+            isinstance(transaction_timeout, bool)
+            or not math.isfinite(transaction_timeout)
+            or transaction_timeout <= 0
+        ):
+            msg = (
+                f"transaction_timeout must be a finite positive number, got {transaction_timeout!r}"
+            )
+            raise InvalidArgumentError(msg)
         self._transport = transport
         self._network: Network | None = None
         self.wallet = wallet
-        self.transaction_timeout = transaction_timeout
+        self.transaction_timeout = float(transaction_timeout)
         # ``None`` defers to the singleton WASM provider lazily — the
         # write and stealth paths resolve it on first use, so a
         # read-only client never instantiates the bridge.

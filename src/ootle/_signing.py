@@ -11,7 +11,9 @@ All operations are synchronous — the WASM bridge is sync.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, override, runtime_checkable
+
+from ootle.errors import InvalidArgumentError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -19,6 +21,16 @@ if TYPE_CHECKING:
     from ootle._crypto import CryptoProvider
     from ootle._types.address import Address
     from ootle._types.keys import OotleSecretKey
+
+_KEY_BYTES_LEN = 32
+
+
+def _require_key_bytes(value: object, name: str) -> bytes:
+    if not isinstance(value, bytes) or len(value) != _KEY_BYTES_LEN:
+        actual = len(value) if isinstance(value, bytes) else type(value).__name__
+        msg = f"{name} must be {_KEY_BYTES_LEN} bytes, got {actual}"
+        raise InvalidArgumentError(msg)
+    return value
 
 
 class Signer(Protocol):
@@ -127,6 +139,10 @@ class LocalSigner:
         self._secret = secret
         self._address_cache: Address | None = None
 
+    @override
+    def __repr__(self) -> str:
+        return "LocalSigner(<redacted>)"
+
     def address(self) -> Address:
         """Return the :class:`Address` this signer signs for, cached."""
         if self._address_cache is None:
@@ -146,6 +162,9 @@ class LocalSigner:
         The signing message commits to ``seal_pk`` (the wallet's seal
         signer) and ``authorizers`` (every authorizer's public key).
         """
+        _require_key_bytes(seal_pk, "seal_pk")
+        for idx, auth_pk in enumerate(authorizers):
+            _require_key_bytes(auth_pk, f"authorizers[{idx}]")
         return crypto.add_transaction_signer(
             tx_json, self._secret.owner_secret, seal_pk, authorizers
         )
@@ -159,6 +178,7 @@ class LocalSigner:
         return crypto.public_key_from_secret(self._one_time_secret(public_nonce, crypto))
 
     def _one_time_secret(self, public_nonce: bytes, crypto: StealthSpendCrypto) -> bytes:
+        _require_key_bytes(public_nonce, "public_nonce")
         return crypto.stealth_dh_secret(
             self._secret.network.value,
             self._secret.owner_secret,
@@ -188,5 +208,8 @@ class LocalSigner:
         owner public key) and ``authorizers``, which must hold the
         one-time key (see :meth:`stealth_public_key`).
         """
+        _require_key_bytes(seal_pk, "seal_pk")
+        for idx, auth_pk in enumerate(authorizers):
+            _require_key_bytes(auth_pk, f"authorizers[{idx}]")
         one_time_secret = self._one_time_secret(public_nonce, crypto)
         return crypto.add_transaction_signer(tx_json, one_time_secret, seal_pk, authorizers)

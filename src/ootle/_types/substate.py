@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
+from ootle.errors import InvalidArgumentError
+
 if TYPE_CHECKING:
     from ootle._types.address import ResourceAddress, TemplateAddress
     from ootle._types.amount import Amount
@@ -28,6 +30,11 @@ class SubstateId:
 
     opaque: str
 
+    def __post_init__(self) -> None:
+        if not self.opaque.strip():
+            msg = "SubstateId.opaque must be a non-empty string"
+            raise InvalidArgumentError(msg)
+
 
 @dataclass(frozen=True, slots=True)
 class SubstateRequirement:
@@ -42,11 +49,31 @@ class SubstateRequirement:
     version: int | None = None
     is_write: bool = True
 
+    def __post_init__(self) -> None:
+        if self.version is not None and (isinstance(self.version, bool) or self.version < 0):
+            msg = f"SubstateRequirement.version must be a non-negative int, got {self.version!r}"
+            raise InvalidArgumentError(msg)
+
     def merge(self, other: SubstateRequirement) -> SubstateRequirement:
         """Cover both declarations of one substate: a write if either is, ``self``'s version first.
 
         Mirrors upstream ``InputDeclaration::merge``.
+
+        Raises:
+            InvalidArgumentError: ``other`` targets a different substate id or pins
+                a conflicting explicit version.
         """
+        if self.id != other.id:
+            msg = (
+                f"cannot merge SubstateRequirement for {other.id.opaque!r} into {self.id.opaque!r}"
+            )
+            raise InvalidArgumentError(msg)
+        if self.version is not None and other.version is not None and self.version != other.version:
+            msg = (
+                f"conflicting versions for substate {self.id.opaque!r}: "
+                f"{self.version} vs {other.version}"
+            )
+            raise InvalidArgumentError(msg)
         version = self.version if self.version is not None else other.version
         return SubstateRequirement(self.id, version, self.is_write or other.is_write)
 

@@ -8,16 +8,15 @@ the sugar for a workspace reference.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ootle._types.amount import Amount
 from ootle.errors import InvalidArgumentError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from ootle._types.address import (
         ComponentAddress,
         ResourceAddress,
@@ -25,6 +24,33 @@ if TYPE_CHECKING:
     )
 
 LiteralValue = int | str | bytes | bool | Amount
+
+
+def _require_non_empty_str(value: object, name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        msg = f"{name} must be a non-empty string, got {value!r}"
+        raise InvalidArgumentError(msg)
+    return value
+
+
+def _require_str(value: object, role: str) -> str:
+    if not isinstance(value, str):
+        msg = f"metadata {role} must be str, got {type(value).__name__!r}"
+        raise InvalidArgumentError(msg)
+    return value
+
+
+def _validate_metadata_mapping(entries: object) -> dict[str, str]:
+    if not isinstance(entries, Mapping):
+        msg = f"metadata entries must be a Mapping[str, str], got {type(entries).__name__!r}"
+        raise InvalidArgumentError(msg)
+    typed_entries = cast("Mapping[object, object]", entries)
+    out: dict[str, str] = {}
+    for raw_k, raw_v in typed_entries.items():
+        k = _require_str(raw_k, "key")
+        v = _require_str(raw_v, f"value for {k!r}")
+        out[k] = v
+    return out
 
 
 class Arg:
@@ -47,6 +73,9 @@ class Arg:
 
         label: str
 
+        def __post_init__(self) -> None:
+            _require_non_empty_str(self.label, "workspace label")
+
     @dataclass(frozen=True, slots=True)
     class Address:
         """A reference to a component / resource / template address."""
@@ -62,6 +91,9 @@ class Arg:
         """
 
         entries: Mapping[str, str]
+
+        def __post_init__(self) -> None:
+            _validate_metadata_mapping(self.entries)
 
 
 ArgVariant = Arg.Literal | Arg.NamedArg | Arg.Address | Arg.Metadata
@@ -107,8 +139,9 @@ def metadata(entries: Mapping[str, str] | None = None, /, **kwargs: str) -> ArgV
     """
     merged: dict[str, str] = {}
     if entries is not None:
-        merged.update(entries)
-    merged.update(kwargs)
+        merged.update(_validate_metadata_mapping(entries))
+    for k, v in kwargs.items():
+        merged[k] = _require_str(v, f"value for {k!r}")
     return Arg.Metadata(entries=MappingProxyType(merged))
 
 
