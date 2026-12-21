@@ -14,7 +14,7 @@ Mirrors the balance-proof half of Rust ``StealthTransfer::prepare``
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ootle._types.stealth import BalanceProofSignature
 from ootle._types.stealth._json import dumps_stable
@@ -31,6 +31,22 @@ _BALANCE_PROOF_LEN = 64
 _NO_COVENANT_CLAIMS = "[]"
 
 
+def _require_statement_dict(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        msg = f"balance-proof statement payload must be a dict, got {type(value).__name__}"
+        raise InvalidArgumentError(msg)
+    return cast("dict[str, Any]", value)
+
+
+def _coerce_proof_bytes(value: object) -> bytes:
+    if isinstance(value, memoryview):
+        return value.tobytes()
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value)
+    msg = f"balance proof signature must be bytes-like, got {type(value).__name__}"
+    raise InvalidArgumentError(msg)
+
+
 def compact_statement_json(payload: dict[str, Any]) -> str:
     """Encode a balance-proof statement dict via the canonical stable encoder.
 
@@ -39,15 +55,16 @@ def compact_statement_json(payload: dict[str, Any]) -> str:
     Routing through :func:`dumps_stable` (sorted keys) keeps a single stable
     encoder and pins the output against dataclass field reorders.
     """
-    return dumps_stable(payload).decode("utf-8")
+    return dumps_stable(_require_statement_dict(payload)).decode("utf-8")
 
 
 def split_balance_proof_bytes(raw: bytes) -> BalanceProofSignature:
     """Split a 64-byte flat signature into ``(public_nonce, signature)``."""
-    if len(raw) != _BALANCE_PROOF_LEN:
-        msg = f"balance proof signature must be {_BALANCE_PROOF_LEN} bytes, got {len(raw)}"
+    buf = _coerce_proof_bytes(raw)
+    if len(buf) != _BALANCE_PROOF_LEN:
+        msg = f"balance proof signature must be {_BALANCE_PROOF_LEN} bytes, got {len(buf)}"
         raise InvalidArgumentError(msg)
-    return BalanceProofSignature(public_nonce=raw[:32], signature=raw[32:])
+    return BalanceProofSignature(public_nonce=buf[:32], signature=buf[32:])
 
 
 def sign_balance_proof(

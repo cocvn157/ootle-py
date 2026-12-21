@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
+from ootle.errors import InvalidArgumentError
+
 
 class Network(Enum):
     """Tari L2 network discriminator.
@@ -29,6 +31,26 @@ class Network(Enum):
     ESMERALDA = 0x26
 
 
+def _validate_network(value: object, *, as_invalid_arg: bool = False) -> Network:
+    if not isinstance(value, Network):
+        if as_invalid_arg:
+            msg = f"network must be a Network enum member, got {type(value).__name__}"
+            raise InvalidArgumentError(msg)
+        msg = f"network must be a Network, got {type(value).__name__}"
+        raise TypeError(msg)
+    return value
+
+
+def _validate_epoch(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        msg = f"epoch must be an int, got {type(value).__name__}"
+        raise TypeError(msg)
+    if value < 0:
+        msg = f"epoch must be non-negative, got {value}"
+        raise ValueError(msg)
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class NetworkInfo:
     """Result of ``GET network`` — the indexer's network identity + epoch.
@@ -40,6 +62,10 @@ class NetworkInfo:
 
     network: Network
     epoch: int
+
+    def __post_init__(self) -> None:
+        _validate_network(self.network)
+        _validate_epoch(self.epoch)
 
 
 _DEFAULT_INDEXER_URLS: dict[Network, str] = {
@@ -57,11 +83,13 @@ def default_indexer_url(network: Network) -> str:
         The indexer URL.
 
     Raises:
+        InvalidArgumentError: If ``network`` is not a :class:`Network` member.
         NotImplementedError: If ``network`` has no canonical indexer URL
             in v1 (everything except ``LOCAL_NET`` and ``ESMERALDA``).
     """
+    checked = _validate_network(network, as_invalid_arg=True)
     try:
-        return _DEFAULT_INDEXER_URLS[network]
+        return _DEFAULT_INDEXER_URLS[checked]
     except KeyError as exc:
-        msg = f"No default indexer URL is configured for {network.name}"
+        msg = f"No default indexer URL is configured for {checked.name}"
         raise NotImplementedError(msg) from exc

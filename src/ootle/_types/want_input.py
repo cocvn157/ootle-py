@@ -10,13 +10,49 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ootle._types.substate import SubstateId
+from ootle.errors import InvalidArgumentError
+
 if TYPE_CHECKING:
     from ootle._types.address import ComponentAddress, ResourceAddress
-    from ootle._types.substate import SubstateId
+
+_COMMITMENT_LEN = 32
+
+
+def _require_non_empty_str(value: object, label: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        msg = f"{label} must be a non-empty string"
+        raise InvalidArgumentError(msg)
+
+
+def _require_bool(value: object, label: str) -> None:
+    if not isinstance(value, bool):
+        msg = f"{label} must be a bool, got {type(value).__name__}"
+        raise InvalidArgumentError(msg)
+
+
+def _require_substate_id(value: object, label: str) -> None:
+    if not isinstance(value, SubstateId):
+        msg = f"{label} must be a SubstateId, got {type(value).__name__}"
+        raise InvalidArgumentError(msg)
+
+
+def _coerce_commitment(value: object) -> bytes:
+    if isinstance(value, memoryview):
+        raw = value.tobytes()
+    elif isinstance(value, (bytes, bytearray)):
+        raw = bytes(value)
+    else:
+        msg = f"StealthCommitment.commitment must be bytes-like, got {type(value).__name__}"
+        raise InvalidArgumentError(msg)
+    if len(raw) != _COMMITMENT_LEN:
+        msg = f"StealthCommitment.commitment must be {_COMMITMENT_LEN} bytes, got {len(raw)}"
+        raise InvalidArgumentError(msg)
+    return raw
 
 
 class WantInput:
-    """Namespace for the three want-input variants.
+    """Namespace for the want-input variants.
 
     Use a ``match`` statement to deconstruct::
 
@@ -37,6 +73,11 @@ class WantInput:
         resource: ResourceAddress
         required: bool = True
 
+        def __post_init__(self) -> None:
+            _require_non_empty_str(self.component, "VaultForResource.component")
+            _require_non_empty_str(self.resource, "VaultForResource.resource")
+            _require_bool(self.required, "VaultForResource.required")
+
     @dataclass(frozen=True, slots=True)
     class SpecificSubstate:
         """Resolve a single substate by id."""
@@ -44,11 +85,18 @@ class WantInput:
         id: SubstateId
         required: bool = True
 
+        def __post_init__(self) -> None:
+            _require_substate_id(self.id, "SpecificSubstate.id")
+            _require_bool(self.required, "SpecificSubstate.required")
+
     @dataclass(frozen=True, slots=True)
     class AllComponentVaults:
         """Resolve every vault attached to the given component."""
 
         component: ComponentAddress
+
+        def __post_init__(self) -> None:
+            _require_non_empty_str(self.component, "AllComponentVaults.component")
 
     @dataclass(frozen=True, slots=True)
     class StealthCommitment:
@@ -67,3 +115,8 @@ class WantInput:
         commitment: bytes
         resource: ResourceAddress
         required: bool = True
+
+        def __post_init__(self) -> None:
+            object.__setattr__(self, "commitment", _coerce_commitment(self.commitment))
+            _require_non_empty_str(self.resource, "StealthCommitment.resource")
+            _require_bool(self.required, "StealthCommitment.required")
